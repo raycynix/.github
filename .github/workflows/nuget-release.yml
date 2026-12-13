@@ -120,3 +120,6 @@ jobs:
         with:
           tag: ${{ needs.build.outputs.tag }}
           path: packages
+          prune: |
+            *.nupkg
+            *.snupkg

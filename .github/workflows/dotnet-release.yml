@@ -139,3 +139,4 @@ jobs:
           tag: ${{ needs.build.outputs.tag }}
           path: publish
           archive: ${{ needs.build.outputs.archive }}
+          prune: '*-framework-dependent.zip'

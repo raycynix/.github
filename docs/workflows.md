@@ -31,12 +31,12 @@ The draft is published manually; publishing creates the tag on the `commitish` b
 
 A called workflow cannot get more permissions than the caller grants. Grant at least:
 
-| Workflow                                                     | Permissions                              |
-|--------------------------------------------------------------|------------------------------------------|
-| `pr-policy.yml`, `node-pr.yml`, `dotnet-pr.yml`              | `contents: read`, `pull-requests: read`  |
-| `node-release.yml`, `dotnet-release.yml`, `nuget-release.yml`, `create-draft.yml` | `contents: write`, `pull-requests: read` |
-| `nuget-publish.yml` | `contents: read`, `id-token: write` (nuget.org trusted publishing), `packages: write` (GitHub Packages) |
-| `publish-container.yml`                                      | `contents: read`, `packages: write`      |
+| Workflow                                                                          | Permissions                                                                                             |
+|-----------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------|
+| `pr-policy.yml`, `node-pr.yml`, `dotnet-pr.yml`                                   | `contents: read`, `pull-requests: read`                                                                 |
+| `node-release.yml`, `dotnet-release.yml`, `nuget-release.yml`, `create-draft.yml` | `contents: write`, `pull-requests: read`                                                                |
+| `nuget-publish.yml`                                                               | `contents: read`, `id-token: write` (nuget.org trusted publishing), `packages: write` (GitHub Packages) |
+| `publish-container.yml`                                                           | `contents: read`, `packages: write`                                                                     |
 
 Release workflows run the build on a runner labelled `[self-hosted, linux, raycynix]`;
 the job with `contents: write` always runs on a GitHub-hosted runner.
@@ -98,8 +98,8 @@ Do not call `create-draft.yml` together with `node-release.yml` / `dotnet-releas
 
 ## NuGet packages
 
-1. `nuget-pr.yml` and `nuget-release.yml` take the same inputs as the .NET workflows
-   (`solution`, `project`, `configuration`, `test-runner`, `dotnet-version`).
+1. `nuget-pr.yml` and `nuget-release.yml` take the same inputs as the .NET workflows (`solution`, `project`,
+   `configuration`, `test-runner`, `dotnet-version`).
    `dotnet pack` runs on the whole solution, so only projects with `<IsPackable>true</IsPackable>`
    (or the SDK default for libraries) produce packages. Test and application projects should set
    `<IsPackable>false</IsPackable>`. Every package must have the version read from `project`;
@@ -126,7 +126,7 @@ Feeds:
 name: NuGet
 on:
   release:
-    types: [published]
+    types: [ published ]
 permissions:
   contents: read
   id-token: write
@@ -146,7 +146,8 @@ jobs:
 Used by the workflows above; callable directly as `raycynix/.github/.github/actions/<name>@v1`.
 
 - `resolve-version` — reads and validates the version, optionally rejects a published one.
-- `attach-release-asset` — uploads a directory to an existing draft release, as one ZIP (`archive`) or file by file.
+- `attach-release-asset` — uploads a directory to an existing draft release, as one ZIP (`archive`) or file by file, and
+  deletes assets matching `prune` that are left over from an earlier version of the draft.
 - `dotnet-build-test` — restore, build and test with `mtp` or `vstest` syntax.
 - `dotnet-pack` — packs a built solution and checks that every package has the expected version.
 

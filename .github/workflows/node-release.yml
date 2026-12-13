@@ -104,3 +104,4 @@ jobs:
           tag: ${{ needs.build.outputs.tag }}
           path: dist
           archive: ${{ needs.build.outputs.archive }}
+          prune: '*-universal.zip'
