@@ -1,7 +1,7 @@
 name: Raycynix / NuGet Release Assets
 
 # Packs on push to the release branch and attaches .nupkg / .snupkg to the draft release.
-# Pushing to a feed happens in nuget-publish.yml after the draft is published.
+# Pushing to a feed happens in the nuget-publish composite action after the draft is published.
 
 on:
   workflow_call:

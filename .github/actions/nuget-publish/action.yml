@@ -1,0 +1,126 @@
+name: Raycynix / NuGet publish
+description: >-
+  Downloads the .nupkg / .snupkg assets of a published release, checks that they match the release version
+  and pushes them to nuget.org or GitHub Packages.
+  The job needs id-token: write for nuget.org trusted publishing or packages: write for GitHub Packages.
+
+inputs:
+  tag:
+    description: Release tag whose assets are pushed
+    required: false
+    default: ${{ github.event.release.tag_name }}
+  feed:
+    description: 'Target feed: nuget (nuget.org) or github (GitHub Packages of the repository owner)'
+    required: false
+    default: nuget
+  nuget-user:
+    description: 'nuget.org profile name for trusted publishing; empty uses api-key'
+    required: false
+    default: ''
+  api-key:
+    description: nuget.org API key; only when trusted publishing is not used
+    required: false
+    default: ''
+  dotnet-version:
+    description: SDK used for dotnet nuget push
+    required: false
+    default: '10.0.x'
+  token:
+    description: Token to download release assets and, for feed github, to push packages
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Validate inputs
+      shell: bash
+      env:
+        TAG: ${{ inputs.tag }}
+        FEED: ${{ inputs.feed }}
+        NUGET_USER: ${{ inputs.nuget-user }}
+        API_KEY: ${{ inputs.api-key }}
+      run: |
+        set -euo pipefail
+        if [[ -z "$TAG" ]]; then
+          echo "::error::tag is empty; run on release: published or pass tag"
+          exit 1
+        fi
+        case "$FEED" in
+          nuget)
+            if [[ -z "$NUGET_USER" && -z "$API_KEY" ]]; then
+              echo "::error::Set nuget-user (trusted publishing) or api-key"
+              exit 1
+            fi
+            ;;
+          github) ;;
+          *)
+            echo "::error::feed must be nuget or github"
+            exit 1
+            ;;
+        esac
+
+    - name: Download packages from release
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        GH_REPO: ${{ github.repository }}
+        TAG: ${{ inputs.tag }}
+        PACKAGES_DIR: ${{ runner.temp }}/nuget-release-packages
+      run: |
+        set -euo pipefail
+        rm -rf "$PACKAGES_DIR"
+        gh release download "$TAG" --dir "$PACKAGES_DIR" --pattern '*.nupkg' --pattern '*.snupkg'
+
+        version="${TAG#v}"
+        shopt -s nullglob
+        packages=("$PACKAGES_DIR"/*.nupkg)
+        if (( ${#packages[@]} == 0 )); then
+          echo "::error::Release $TAG has no .nupkg assets"
+          exit 1
+        fi
+        for package in "${packages[@]}"; do
+          if [[ "$package" != *".${version}.nupkg" ]]; then
+            echo "::error::$(basename "$package") does not match release version ${version}"
+            exit 1
+          fi
+        done
+        ls -lh "$PACKAGES_DIR"
+
+    - uses: actions/setup-dotnet@v6
+      env:
+        DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
+      with:
+        dotnet-version: ${{ inputs.dotnet-version }}
+
+    - name: NuGet login (trusted publishing)
+      id: login
+      if: inputs.feed == 'nuget' && inputs.nuget-user != ''
+      uses: NuGet/login@v1
+      with:
+        user: ${{ inputs.nuget-user }}
+
+    - name: Push packages
+      shell: bash
+      env:
+        DOTNET_NOLOGO: 'true'
+        FEED: ${{ inputs.feed }}
+        NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY || inputs.api-key }}
+        GITHUB_PACKAGES_TOKEN: ${{ inputs.token }}
+        OWNER: ${{ github.repository_owner }}
+        PACKAGES_DIR: ${{ runner.temp }}/nuget-release-packages
+      run: |
+        set -euo pipefail
+        if [[ "$FEED" == "nuget" ]]; then
+          # .snupkg next to each .nupkg is pushed to the nuget.org symbol server automatically.
+          dotnet nuget push "$PACKAGES_DIR/*.nupkg" \
+            --source https://api.nuget.org/v3/index.json \
+            --api-key "$NUGET_API_KEY" \
+            --skip-duplicate
+        else
+          dotnet nuget push "$PACKAGES_DIR/*.nupkg" \
+            --source "https://nuget.pkg.github.com/${OWNER}/index.json" \
+            --api-key "$GITHUB_PACKAGES_TOKEN" \
+            --no-symbols \
+            --skip-duplicate
+        fi
