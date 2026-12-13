@@ -1,0 +1,82 @@
+name: Raycynix / Attach release asset
+description: >-
+  Uploads files to an existing draft release, replacing assets with the same name,
+  then removes assets matching prune patterns that are not part of this upload.
+  With archive set, the directory contents are zipped into one asset; otherwise every file is uploaded as is.
+
+inputs:
+  tag:
+    description: Tag of the draft release
+    required: true
+  path:
+    description: Directory with the files to attach
+    required: true
+  archive:
+    description: Name of the ZIP asset; empty uploads the files of path directly
+    required: false
+    default: ''
+  prune:
+    description: >-
+      Newline-separated glob patterns of assets owned by this workflow, e.g. *.nupkg.
+      Matching assets that were not uploaded now (left over from an earlier version of the draft) are deleted.
+    required: true
+  token:
+    description: Token with contents:write
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Upload to draft release and remove obsolete assets
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        GH_REPO: ${{ github.repository }}
+        TAG: ${{ inputs.tag }}
+        SOURCE_DIR: ${{ inputs.path }}
+        ARCHIVE: ${{ inputs.archive }}
+        PRUNE: ${{ inputs.prune }}
+      run: |
+        set -euo pipefail
+        mapfile -t patterns < <(printf '%s\n' "$PRUNE" | sed '/^[[:space:]]*$/d')
+        if (( ${#patterns[@]} == 0 )); then
+          echo "::error::prune must contain at least one pattern"
+          exit 1
+        fi
+
+        test -d "$SOURCE_DIR"
+        test -n "$(find "$SOURCE_DIR" -type f -print -quit)"
+
+        draft=$(gh release view "$TAG" --json isDraft --jq '.isDraft')
+        if [[ "$draft" != "true" ]]; then
+          echo "::error::Release $TAG is already published; refusing to overwrite assets"
+          exit 1
+        fi
+
+        if [[ -n "$ARCHIVE" ]]; then
+          archive_path="$PWD/$ARCHIVE"
+          (cd "$SOURCE_DIR" && zip -qr "$archive_path" .)
+          ls -lh "$archive_path"
+          files=("$archive_path")
+        else
+          mapfile -d '' files < <(find "$SOURCE_DIR" -maxdepth 1 -type f -print0)
+        fi
+        gh release upload "$TAG" "${files[@]}" --clobber
+
+        declare -A uploaded=()
+        for file in "${files[@]}"; do
+          uploaded["$(basename "$file")"]=1
+        done
+
+        while IFS= read -r asset; do
+          [[ -z "$asset" || -n "${uploaded[$asset]:-}" ]] && continue
+          for pattern in "${patterns[@]}"; do
+            # Unquoted pattern on the right side is matched as a glob.
+            if [[ "$asset" == $pattern ]]; then
+              echo "Removing obsolete asset $asset"
+              gh release delete-asset "$TAG" "$asset" --yes
+              break
+            fi
+          done
+        done < <(gh release view "$TAG" --json assets --jq '.assets[].name')

@@ -1,0 +1,46 @@
+name: Raycynix / .NET pack
+description: >-
+  Packs an already built solution and checks that every package carries the expected version.
+
+inputs:
+  solution:
+    description: Path to the solution (only IsPackable projects produce packages)
+    required: true
+  configuration:
+    required: false
+    default: Release
+  version:
+    description: Expected package version without a leading v
+    required: true
+  output:
+    description: Output directory for .nupkg / .snupkg
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Pack and verify packages
+      shell: bash
+      env:
+        DOTNET_NOLOGO: 'true'
+        SOLUTION: ${{ inputs.solution }}
+        CONFIGURATION: ${{ inputs.configuration }}
+        VERSION: ${{ inputs.version }}
+        OUTPUT: ${{ inputs.output }}
+      run: |
+        set -euo pipefail
+        dotnet pack "$SOLUTION" --configuration "$CONFIGURATION" --no-build --no-restore --output "$OUTPUT"
+
+        shopt -s nullglob
+        packages=("$OUTPUT"/*.nupkg)
+        if (( ${#packages[@]} == 0 )); then
+          echo "::error::No .nupkg produced; mark library projects with <IsPackable>true</IsPackable>"
+          exit 1
+        fi
+        for package in "${packages[@]}"; do
+          if [[ "$package" != *".${VERSION}.nupkg" ]]; then
+            echo "::error::$(basename "$package") does not have version ${VERSION}; keep package versions in sync with the version source"
+            exit 1
+          fi
+        done
+        ls -lh "$OUTPUT"

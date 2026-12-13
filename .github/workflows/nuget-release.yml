@@ -1,0 +1,125 @@
+name: Raycynix / NuGet Release Assets
+
+# Packs on push to the release branch and attaches .nupkg / .snupkg to the draft release.
+# Pushing to a feed happens in nuget-publish.yml after the draft is published.
+
+on:
+  workflow_call:
+    inputs:
+      dotnet-version:
+        type: string
+        default: '10.0.x'
+      solution:
+        description: Path to the solution containing the packages and tests
+        type: string
+        required: true
+      project:
+        description: Path to the csproj to read Version from (Directory.Build.props is honoured)
+        type: string
+        required: true
+      configuration:
+        type: string
+        default: Release
+      test-runner:
+        description: 'Test CLI syntax: mtp or vstest; must match global.json'
+        type: string
+        default: mtp
+      commitish:
+        description: Branch the release tag is created on when the draft is published
+        type: string
+        default: release
+
+permissions:
+  contents: read
+
+concurrency:
+  group: raycynix-nuget-release-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build, test and pack
+    runs-on: [self-hosted, linux, raycynix]
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Resolve version and reject published release
+        id: version
+        uses: raycynix/.github/.github/actions/resolve-version@v1
+        with:
+          source: dotnet
+          project: ${{ inputs.project }}
+
+      - uses: actions/setup-dotnet@v6
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
+        with:
+          dotnet-version: ${{ inputs.dotnet-version }}
+
+      - name: Build and test
+        uses: raycynix/.github/.github/actions/dotnet-build-test@v1
+        with:
+          solution: ${{ inputs.solution }}
+          configuration: ${{ inputs.configuration }}
+          test-runner: ${{ inputs.test-runner }}
+
+      - name: Pack
+        uses: raycynix/.github/.github/actions/dotnet-pack@v1
+        with:
+          solution: ${{ inputs.solution }}
+          configuration: ${{ inputs.configuration }}
+          version: ${{ steps.version.outputs.version }}
+          output: ${{ runner.temp }}/nuget-packages
+
+      - name: Transfer packages to GitHub-hosted publisher
+        uses: actions/upload-artifact@v7
+        with:
+          name: nuget-packages
+          path: ${{ runner.temp }}/nuget-packages/
+          if-no-files-found: error
+          retention-days: 3
+
+  draft:
+    name: Create / update draft release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: release-drafter/release-drafter@v7
+        with:
+          version: ${{ needs.build.outputs.version }}
+          tag: ${{ needs.build.outputs.tag }}
+          name: Release ${{ needs.build.outputs.tag }}
+          commitish: ${{ inputs.commitish }}
+          publish: false
+          prerelease: ${{ contains(needs.build.outputs.version, '-') }}
+
+  publish:
+    name: Attach packages to draft release
+    needs: [build, draft]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@v8
+        with:
+          name: nuget-packages
+          path: packages
+
+      - name: Attach packages to draft release
+        uses: raycynix/.github/.github/actions/attach-release-asset@v1
+        with:
+          tag: ${{ needs.build.outputs.tag }}
+          path: packages
+          prune: |
+            *.nupkg
+            *.snupkg

@@ -1,0 +1,107 @@
+name: Raycynix / Node Release Assets
+
+on:
+  workflow_call:
+    inputs:
+      node-version:
+        type: string
+        default: '24'
+      commitish:
+        description: Branch the release tag is created on when the draft is published
+        type: string
+        default: release
+
+permissions:
+  contents: read
+
+concurrency:
+  group: raycynix-node-release-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build frontend on Coolify
+    runs-on: [self-hosted, linux, raycynix]
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      archive: ${{ steps.archive.outputs.archive }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Resolve version and reject published release
+        id: version
+        uses: raycynix/.github/.github/actions/resolve-version@v1
+        with:
+          source: node
+
+      - name: Archive name
+        id: archive
+        shell: bash
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: echo "archive=${GITHUB_REPOSITORY#*/}-${TAG}-universal.zip" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Verify build output
+        shell: bash
+        run: test -d dist && test -n "$(find dist -type f -print -quit)"
+
+      - name: Transfer dist to GitHub-hosted publisher
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
+
+  draft:
+    name: Create / update draft release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: release-drafter/release-drafter@v7
+        with:
+          version: ${{ needs.build.outputs.version }}
+          tag: ${{ needs.build.outputs.tag }}
+          name: Release ${{ needs.build.outputs.tag }}
+          commitish: ${{ inputs.commitish }}
+          publish: false
+          prerelease: ${{ contains(needs.build.outputs.version, '-') }}
+
+  publish:
+    name: ZIP and attach to draft release
+    needs: [build, draft]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download compiled frontend
+        uses: actions/download-artifact@v8
+        with:
+          name: frontend-dist
+          path: dist
+
+      - name: Attach ZIP to draft release
+        uses: raycynix/.github/.github/actions/attach-release-asset@v1
+        with:
+          tag: ${{ needs.build.outputs.tag }}
+          path: dist
+          archive: ${{ needs.build.outputs.archive }}
+          prune: '*-universal.zip'

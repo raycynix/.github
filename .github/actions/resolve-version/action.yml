@@ -1,0 +1,95 @@
+name: Raycynix / Resolve release version
+description: >-
+  Reads the application version from package.json or a .NET project,
+  validates it as SemVer and optionally rejects a version that already has a published release.
+
+inputs:
+  source:
+    description: 'Version source: node (package.json) or dotnet (csproj / Directory.Build.props)'
+    required: true
+  project:
+    description: 'dotnet only: path to the application csproj; empty lets the grabber auto-detect it'
+    required: false
+    default: ''
+  package-json:
+    description: 'node only: path to package.json relative to the workspace'
+    required: false
+    default: package.json
+  reject-published:
+    description: "'true' fails when a non-draft release with this tag already exists"
+    required: false
+    default: 'true'
+  token:
+    description: Token used to list releases
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  version:
+    description: Version without a leading v, e.g. 1.2.3
+    value: ${{ steps.validate.outputs.version }}
+  tag:
+    description: Release tag, e.g. v1.2.3
+    value: ${{ steps.validate.outputs.tag }}
+
+runs:
+  using: composite
+  steps:
+    - name: Read .NET project version
+      id: dotnet
+      if: inputs.source == 'dotnet'
+      uses: raycynix/csproj-version-grabber@v1.2.0
+      with:
+        path: ${{ inputs.project }}
+
+    - name: Validate version
+      id: validate
+      uses: actions/github-script@v9
+      env:
+        SOURCE: ${{ inputs.source }}
+        PACKAGE_JSON: ${{ inputs.package-json }}
+        DOTNET_VERSION: ${{ steps.dotnet.outputs.version }}
+        REJECT_PUBLISHED: ${{ inputs.reject-published }}
+      with:
+        github-token: ${{ inputs.token }}
+        script: |
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          let version;
+          switch (process.env.SOURCE) {
+            case 'node': {
+              const file = path.resolve(process.env.GITHUB_WORKSPACE, process.env.PACKAGE_JSON);
+              version = JSON.parse(fs.readFileSync(file, 'utf8')).version;
+              break;
+            }
+            case 'dotnet':
+              version = process.env.DOTNET_VERSION;
+              break;
+            default:
+              core.setFailed(`source must be node or dotnet, got "${process.env.SOURCE}"`);
+              return;
+          }
+
+          // https://semver.org/#is-there-a-suggested-regular-expression-regex-to-check-a-semver-string
+          const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
+          if (typeof version !== 'string' || !semver.test(version)) {
+            core.setFailed(`Version "${version}" must be a SemVer string without a leading v`);
+            return;
+          }
+
+          const tag = `v${version}`;
+          core.setOutput('version', version);
+          core.setOutput('tag', tag);
+          core.info(`Version: ${version} (${tag})`);
+
+          if (process.env.REJECT_PUBLISHED !== 'true') return;
+
+          const { owner, repo } = context.repo;
+          for await (const page of github.paginate.iterator(github.rest.repos.listReleases, { owner, repo, per_page: 100 })) {
+            if (page.data.some(r => r.tag_name === tag && !r.draft)) {
+              core.setFailed(`Version ${tag} is already published. Bump the version; release assets cannot be overwritten.`);
+              return;
+            }
+          }
+          core.info(`${tag} has no published release.`);
