@@ -20,8 +20,8 @@ concurrency:
 
 jobs:
   build:
-    name: Build frontend on Coolify
-    runs-on: [self-hosted, linux, raycynix]
+    name: Build frontend
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -58,7 +58,7 @@ jobs:
         shell: bash
         run: test -d dist && test -n "$(find dist -type f -print -quit)"
 
-      - name: Transfer dist to GitHub-hosted publisher
+      - name: Transfer dist to publish job
         uses: actions/upload-artifact@v7
         with:
           name: frontend-dist

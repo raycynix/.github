@@ -3,15 +3,18 @@
 Reusable workflows and composite actions for Raycynix repositories.
 Reference them by the major branch: `@v1`. Breaking changes go to a new major branch (`v2`).
 
-| Workflow                | Trigger in caller                                                    | Purpose                                                                                                         |
-|-------------------------|----------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------|
-| `pr-policy.yml`         | `pull_request` (`opened, reopened, synchronize, labeled, unlabeled`) | Requires exactly one changelog label or `skip-changelog`                                                        |
-| `node-pr.yml`           | `pull_request`                                                       | Validates `package.json` version, `npm ci`, `npm run build`                                                     |
-| `dotnet-pr.yml`         | `pull_request`                                                       | Validates csproj version, restore, build, test                                                                  |
-| `node-release.yml`      | `push` to `release`                                                  | Builds on the self-hosted runner, creates/updates the draft release, attaches `<repo>-v<version>-universal.zip` |
-| `dotnet-release.yml`    | `push` to `release`                                                  | Same for .NET, attaches `<repo>-v<version>-framework-dependent.zip`                                             |
-| `create-draft.yml`      | `push` to `release`                                                  | Draft release only, for repositories without release assets                                                     |
-| `publish-container.yml` | `release` (`published`)                                              | Builds and pushes `ghcr.io/<owner>/<repo>` with SBOM and provenance                                             |
+| Workflow                | Trigger in caller                                                    | Purpose                                                                               |
+|-------------------------|----------------------------------------------------------------------|---------------------------------------------------------------------------------------|
+| `pr-policy.yml`         | `pull_request` (`opened, reopened, synchronize, labeled, unlabeled`) | Requires exactly one changelog label or `skip-changelog`                              |
+| `node-pr.yml`           | `pull_request`                                                       | Validates `package.json` version, `npm ci`, `npm run build`                           |
+| `dotnet-pr.yml`         | `pull_request`                                                       | Validates csproj version, restore, build, test                                        |
+| `nuget-pr.yml`          | `pull_request`                                                       | Validates csproj version, restore, build, test, `dotnet pack`                         |
+| `node-release.yml`      | `push` to `release`                                                  | Builds, creates/updates the draft release, attaches `<repo>-v<version>-universal.zip` |
+| `dotnet-release.yml`    | `push` to `release`                                                  | Same for .NET, attaches `<repo>-v<version>-framework-dependent.zip`                   |
+| `nuget-release.yml`     | `push` to `release`                                                  | Builds, packs, creates/updates the draft release, attaches `.nupkg` / `.snupkg`       |
+| `nuget-publish.yml`     | `release` (`published`)                                              | Pushes the packages attached to the release to nuget.org or GitHub Packages           |
+| `create-draft.yml`      | `push` to `release`                                                  | Draft release only, for repositories without release assets                           |
+| `publish-container.yml` | `release` (`published`)                                              | Builds and pushes `ghcr.io/<owner>/<repo>` with SBOM and provenance                   |
 
 ## Versioning rules
 
@@ -38,8 +41,8 @@ A called workflow cannot get more permissions than the caller grants. Grant at l
 | `nuget-publish.yml`                                                               | `contents: read`, `id-token: write` (nuget.org trusted publishing), `packages: write` (GitHub Packages) |
 | `publish-container.yml`                                                           | `contents: read`, `packages: write`                                                                     |
 
-Release workflows run the build on a runner labelled `[self-hosted, linux, raycynix]`;
-the job with `contents: write` always runs on a GitHub-hosted runner.
+All jobs run on GitHub-hosted `ubuntu-latest`. In release workflows the build job (`npm ci`, `dotnet restore`,
+build scripts) has only `contents: read`; `contents: write` is granted only to the draft and upload jobs.
 
 ## Examples
 
