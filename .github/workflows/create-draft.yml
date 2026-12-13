@@ -1,0 +1,67 @@
+name: Raycynix / Create Draft Release
+
+# For repositories without release assets (e.g. container-only).
+# node-release.yml and dotnet-release.yml already create the draft themselves.
+
+on:
+  workflow_call:
+    inputs:
+      version-source:
+        description: 'Version source: node (package.json) or dotnet (csproj / Directory.Build.props)'
+        type: string
+        default: node
+      project:
+        description: 'dotnet only: path to the application csproj; empty lets the grabber auto-detect it'
+        type: string
+        default: ''
+      commitish:
+        description: Branch the release tag is created on when the draft is published
+        type: string
+        default: release
+    outputs:
+      tag:
+        description: Release tag, e.g. v1.2.3
+        value: ${{ jobs.get-version.outputs.tag }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: raycynix-create-draft-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  get-version:
+    name: Get Version
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Resolve version and reject published release
+        id: version
+        uses: raycynix/.github/.github/actions/resolve-version@v1
+        with:
+          source: ${{ inputs.version-source }}
+          project: ${{ inputs.project }}
+
+  draft:
+    name: Create / Update Draft Release
+    needs: get-version
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: release-drafter/release-drafter@v7
+        with:
+          version: ${{ needs.get-version.outputs.version }}
+          tag: ${{ needs.get-version.outputs.tag }}
+          name: Release ${{ needs.get-version.outputs.tag }}
+          commitish: ${{ inputs.commitish }}
+          publish: false
+          prerelease: ${{ contains(needs.get-version.outputs.version, '-') }}

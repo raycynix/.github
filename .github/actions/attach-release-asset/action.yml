@@ -1,0 +1,52 @@
+name: Raycynix / Attach release asset
+description: >-
+  Uploads files to an existing draft release, replacing assets with the same name.
+  With archive set, the directory contents are zipped into one asset; otherwise every file is uploaded as is.
+
+inputs:
+  tag:
+    description: Tag of the draft release
+    required: true
+  path:
+    description: Directory with the files to attach
+    required: true
+  archive:
+    description: Name of the ZIP asset; empty uploads the files of path directly
+    required: false
+    default: ''
+  token:
+    description: Token with contents:write
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Upload to draft release
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        GH_REPO: ${{ github.repository }}
+        TAG: ${{ inputs.tag }}
+        SOURCE_DIR: ${{ inputs.path }}
+        ARCHIVE: ${{ inputs.archive }}
+      run: |
+        set -euo pipefail
+        test -d "$SOURCE_DIR"
+        test -n "$(find "$SOURCE_DIR" -type f -print -quit)"
+
+        draft=$(gh release view "$TAG" --json isDraft --jq '.isDraft')
+        if [[ "$draft" != "true" ]]; then
+          echo "::error::Release $TAG is already published; refusing to overwrite assets"
+          exit 1
+        fi
+
+        if [[ -n "$ARCHIVE" ]]; then
+          archive_path="$PWD/$ARCHIVE"
+          (cd "$SOURCE_DIR" && zip -qr "$archive_path" .)
+          ls -lh "$archive_path"
+          gh release upload "$TAG" "$archive_path" --clobber
+        else
+          mapfile -d '' files < <(find "$SOURCE_DIR" -maxdepth 1 -type f -print0)
+          gh release upload "$TAG" "${files[@]}" --clobber
+        fi

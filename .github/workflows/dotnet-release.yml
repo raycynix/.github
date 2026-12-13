@@ -1,0 +1,141 @@
+name: Raycynix / .NET Release Assets
+
+on:
+  workflow_call:
+    inputs:
+      dotnet-version:
+        type: string
+        default: '10.0.x'
+      solution:
+        description: Path to the solution containing the application and tests
+        type: string
+        required: true
+      project:
+        description: Path to the application csproj to publish and read Version from
+        type: string
+        required: true
+      configuration:
+        type: string
+        default: Release
+      test-runner:
+        description: 'Test CLI syntax: mtp or vstest; must match global.json'
+        type: string
+        default: mtp
+      commitish:
+        description: Branch the release tag is created on when the draft is published
+        type: string
+        default: release
+
+permissions:
+  contents: read
+
+concurrency:
+  group: raycynix-dotnet-release-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build, test and publish application
+    runs-on: [self-hosted, linux, raycynix]
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      archive: ${{ steps.archive.outputs.archive }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Resolve version and reject published release
+        id: version
+        uses: raycynix/.github/.github/actions/resolve-version@v1
+        with:
+          source: dotnet
+          project: ${{ inputs.project }}
+
+      - name: Archive name
+        id: archive
+        shell: bash
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: echo "archive=${GITHUB_REPOSITORY#*/}-${TAG}-framework-dependent.zip" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-dotnet@v6
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
+        with:
+          dotnet-version: ${{ inputs.dotnet-version }}
+
+      - name: Build and test
+        uses: raycynix/.github/.github/actions/dotnet-build-test@v1
+        with:
+          solution: ${{ inputs.solution }}
+          configuration: ${{ inputs.configuration }}
+          test-runner: ${{ inputs.test-runner }}
+
+      - name: Publish application
+        env:
+          DOTNET_NOLOGO: 'true'
+          PROJECT: ${{ inputs.project }}
+          CONFIGURATION: ${{ inputs.configuration }}
+        run: >-
+          dotnet publish "$PROJECT"
+          --configuration "$CONFIGURATION"
+          --no-restore
+          --self-contained false
+          --output "$RUNNER_TEMP/dotnet-publish"
+          -property:UseAppHost=false
+
+      - name: Verify publish output
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d "$RUNNER_TEMP/dotnet-publish"
+          test -n "$(find "$RUNNER_TEMP/dotnet-publish" -type f -print -quit)"
+
+      - name: Transfer application to GitHub-hosted publisher
+        uses: actions/upload-artifact@v7
+        with:
+          name: dotnet-publish
+          path: ${{ runner.temp }}/dotnet-publish/
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 3
+
+  draft:
+    name: Create / update draft release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: release-drafter/release-drafter@v7
+        with:
+          version: ${{ needs.build.outputs.version }}
+          tag: ${{ needs.build.outputs.tag }}
+          name: Release ${{ needs.build.outputs.tag }}
+          commitish: ${{ inputs.commitish }}
+          publish: false
+          prerelease: ${{ contains(needs.build.outputs.version, '-') }}
+
+  publish:
+    name: ZIP and attach to draft release
+    needs: [build, draft]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download published application
+        uses: actions/download-artifact@v8
+        with:
+          name: dotnet-publish
+          path: publish
+
+      - name: Attach ZIP to draft release
+        uses: raycynix/.github/.github/actions/attach-release-asset@v1
+        with:
+          tag: ${{ needs.build.outputs.tag }}
+          path: publish
+          archive: ${{ needs.build.outputs.archive }}

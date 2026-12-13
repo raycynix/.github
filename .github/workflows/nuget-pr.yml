@@ -1,0 +1,62 @@
+name: Raycynix / NuGet PR
+
+on:
+  workflow_call:
+    inputs:
+      dotnet-version:
+        type: string
+        default: '10.0.x'
+      solution:
+        description: Path to the solution containing the packages and tests
+        type: string
+        required: true
+      project:
+        description: Path to the csproj to read Version from (Directory.Build.props is honoured)
+        type: string
+        required: true
+      configuration:
+        type: string
+        default: Release
+      test-runner:
+        description: 'Test CLI syntax: mtp or vstest; must match global.json'
+        type: string
+        default: mtp
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate version, build, test and pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Validate version
+        id: version
+        uses: raycynix/.github/.github/actions/resolve-version@v1
+        with:
+          source: dotnet
+          project: ${{ inputs.project }}
+
+      - uses: actions/setup-dotnet@v6
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
+        with:
+          dotnet-version: ${{ inputs.dotnet-version }}
+
+      - name: Build and test
+        uses: raycynix/.github/.github/actions/dotnet-build-test@v1
+        with:
+          solution: ${{ inputs.solution }}
+          configuration: ${{ inputs.configuration }}
+          test-runner: ${{ inputs.test-runner }}
+
+      - name: Pack
+        uses: raycynix/.github/.github/actions/dotnet-pack@v1
+        with:
+          solution: ${{ inputs.solution }}
+          configuration: ${{ inputs.configuration }}
+          version: ${{ steps.version.outputs.version }}
+          output: ${{ runner.temp }}/nuget-packages

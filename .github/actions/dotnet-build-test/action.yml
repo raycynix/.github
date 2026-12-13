@@ -1,0 +1,43 @@
+name: Raycynix / .NET build and test
+description: Restores, builds and tests a solution. .NET must already be set up.
+
+inputs:
+  solution:
+    description: Path to the solution containing the application and tests
+    required: true
+  configuration:
+    required: false
+    default: Release
+  test-runner:
+    description: 'Test CLI syntax: mtp or vstest; must match global.json'
+    required: false
+    default: mtp
+
+runs:
+  using: composite
+  steps:
+    - name: Restore, build and test
+      shell: bash
+      env:
+        DOTNET_NOLOGO: 'true'
+        SOLUTION: ${{ inputs.solution }}
+        CONFIGURATION: ${{ inputs.configuration }}
+        TEST_RUNNER: ${{ inputs.test-runner }}
+      run: |
+        set -euo pipefail
+        case "$TEST_RUNNER" in
+          mtp | vstest) ;;
+          *)
+            echo "::error::test-runner must be mtp or vstest"
+            exit 1
+            ;;
+        esac
+
+        dotnet restore "$SOLUTION"
+        dotnet build "$SOLUTION" --configuration "$CONFIGURATION" --no-restore
+
+        if [[ "$TEST_RUNNER" == "mtp" ]]; then
+          dotnet test --solution "$SOLUTION" --configuration "$CONFIGURATION" --no-build --no-restore
+        else
+          dotnet test "$SOLUTION" --configuration "$CONFIGURATION" --no-build --no-restore
+        fi
