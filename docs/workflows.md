@@ -12,7 +12,6 @@ Reference them by the major branch: `@v1`. Breaking changes go to a new major br
 | `node-release.yml`      | `push` to `release`                                                  | Builds, creates/updates the draft release, attaches `<repo>-v<version>-universal.zip` |
 | `dotnet-release.yml`    | `push` to `release`                                                  | Same for .NET, attaches `<repo>-v<version>-framework-dependent.zip`                   |
 | `nuget-release.yml`     | `push` to `release`                                                  | Builds, packs, creates/updates the draft release, attaches `.nupkg` / `.snupkg`       |
-| `nuget-publish.yml`     | `release` (`published`)                                              | Pushes the packages attached to the release to nuget.org or GitHub Packages           |
 | `create-draft.yml`      | `push` to `release`                                                  | Draft release only, for repositories without release assets                           |
 | `publish-container.yml` | `release` (`published`)                                              | Builds and pushes `ghcr.io/<owner>/<repo>` with SBOM and provenance                   |
 
@@ -34,12 +33,11 @@ The draft is published manually; publishing creates the tag on the `commitish` b
 
 A called workflow cannot get more permissions than the caller grants. Grant at least:
 
-| Workflow                                                                          | Permissions                                                                                             |
-|-----------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------|
-| `pr-policy.yml`, `node-pr.yml`, `dotnet-pr.yml`                                   | `contents: read`, `pull-requests: read`                                                                 |
-| `node-release.yml`, `dotnet-release.yml`, `nuget-release.yml`, `create-draft.yml` | `contents: write`, `pull-requests: read`                                                                |
-| `nuget-publish.yml`                                                               | `contents: read`, `id-token: write` (nuget.org trusted publishing), `packages: write` (GitHub Packages) |
-| `publish-container.yml`                                                           | `contents: read`, `packages: write`                                                                     |
+| Workflow                                                                          | Permissions                              |
+|-----------------------------------------------------------------------------------|------------------------------------------|
+| `pr-policy.yml`, `node-pr.yml`, `dotnet-pr.yml`                                   | `contents: read`, `pull-requests: read`  |
+| `node-release.yml`, `dotnet-release.yml`, `nuget-release.yml`, `create-draft.yml` | `contents: write`, `pull-requests: read` |
+| `publish-container.yml`                                                           | `contents: read`, `packages: write`      |
 
 All jobs run on GitHub-hosted `ubuntu-latest`. In release workflows the build job (`npm ci`, `dotnet restore`,
 build scripts) has only `contents: read`; `contents: write` is granted only to the draft and upload jobs.
@@ -109,18 +107,17 @@ Do not call `create-draft.yml` together with `node-release.yml` / `dotnet-releas
    keep it in `Directory.Build.props` for multi-package solutions.
 2. Symbol packages are produced when the projects set `<IncludeSymbols>true</IncludeSymbols>` and
    `<SymbolPackageFormat>snupkg</SymbolPackageFormat>`.
-3. Publishing the draft release triggers `nuget-publish.yml`, which downloads the release assets,
-   checks that their version matches the tag and pushes them with `--skip-duplicate`.
-   Nothing is rebuilt between review and publication.
+3. Publishing the draft release triggers a workflow in the project that runs the `nuget-publish`
+   composite action. It downloads the release assets, checks that their version matches the tag and
+   pushes them with `--skip-duplicate`. Nothing is rebuilt between review and publication.
 
 Feeds:
 
 - `feed: nuget` (default) — nuget.org. Preferred authentication is
   [trusted publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing): pass
   `nuget-user` (nuget.org profile name) and create a policy on nuget.org with the repository owner,
-  repository and workflow file name. When the workflow is called as a reusable workflow, register
-  the **caller** file (e.g. `nuget.yml`) and confirm on the first publish — the nuget.org documentation
-  does not describe reusable workflows. Without `nuget-user` the `NUGET_API_KEY` secret is used.
+  repository and the project's own workflow file name (e.g. `nuget.yml`), leaving Environment empty unless
+  the job declares `environment:`. Without `nuget-user` pass `api-key: ${{ secrets.NUGET_API_KEY }}`.
 - `feed: github` — `https://nuget.pkg.github.com/<owner>/index.json` with `GITHUB_TOKEN`.
   Symbol packages are not pushed. Set `<RepositoryUrl>` in the projects so the package is linked to the repository.
 
@@ -132,16 +129,21 @@ on:
     types: [ published ]
 permissions:
   contents: read
-  id-token: write
-  packages: write
 jobs:
   publish:
-    uses: raycynix/.github/.github/workflows/nuget-publish.yml@v1
-    with:
-      nuget-user: <nuget.org profile name>
-    # or, without trusted publishing:
-    # secrets:
-    #   NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write   # nuget.org trusted publishing
+    steps:
+      - uses: raycynix/.github/.github/actions/nuget-publish@v1
+        with:
+          nuget-user: <nuget.org profile name>
+          # or, without trusted publishing:
+          # api-key: ${{ secrets.NUGET_API_KEY }}
+          # or GitHub Packages (needs packages: write instead of id-token: write):
+          # feed: github
 ```
 
 ## Composite actions
@@ -153,6 +155,8 @@ Used by the workflows above; callable directly as `raycynix/.github/.github/acti
   deletes assets matching `prune` that are left over from an earlier version of the draft.
 - `dotnet-build-test` — restore, build and test with `mtp` or `vstest` syntax.
 - `dotnet-pack` — packs a built solution and checks that every package has the expected version.
+- `nuget-publish` — pushes the `.nupkg` / `.snupkg` assets of a published release to nuget.org or GitHub Packages
+  (inputs `feed`, `nuget-user`, `api-key`, `tag`, `dotnet-version`).
 
 Composite actions are referenced from the workflows with `@v1`, so changes to them take effect
 for callers only after they are pushed to the `v1` branch.
